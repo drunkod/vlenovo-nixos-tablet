@@ -1,0 +1,67 @@
+--- a/television-native/television-ui/src/browser_lab/mod.rs
++++ b/television-native/television-ui/src/browser_lab/mod.rs
+@@ -16,7 +16,7 @@
+ use tv_ui_client::Client;
+ 
+ enum Action {
+-    Pick(String, String),
++    Pick(String, String, u32, u32),
+     Close,
+     Tap(String, f32, f32, Instant),
+     Quit,
+@@ -142,8 +142,15 @@
+         }
+     });
+     let select = tx.clone();
++    let selection_ui = ui.as_weak();
+     ui.on_lab_select(move |engine, page| {
+-        let _ = select.send(Action::Pick(engine.to_string(), page.to_string()));
++        let Some(ui) = selection_ui.upgrade() else { return };
++        // Request physical render pixels, not the letterboxed Slint viewport.
++        // Match the daemon bounds for smaller and larger desktop windows.
++        let size = ui.window().size();
++        let width = size.width.clamp(320, 1920);
++        let height = size.height.clamp(200, 1200);
++        let _ = select.send(Action::Pick(engine.to_string(), page.to_string(), width, height));
+     });
+     let close = tx.clone();
+     ui.on_lab_close(move || {
+@@ -328,7 +335,7 @@
+     let info = |s: String| {
+         let _ = updates.try_send(Update::Info(s));
+     };
+-    let mut pending_open: Option<(String, String)> = None;
++    let mut pending_open: Option<(String, String, u32, u32)> = None;
+     let mut event = Value::Null;
+     let mut run: Option<Run> = None;
+     let mut serial = 0u64;
+@@ -361,13 +368,13 @@
+         let state = status["state"].as_str().unwrap_or("");
+         let mut tap = None;
+         match action.take() {
+-            Some(Action::Pick(engine, fixture)) => {
++            Some(Action::Pick(engine, fixture, width, height)) => {
+                 serial += 1;
+                 let req = json!({"engine":engine,"request_id":format!("ui:{id}:{serial}")});
+                 match client.browser_lab("browser_select_engine", req) {
+                     Ok(v) => {
+                         info(format!("Opening {engine}…"));
+-                        pending_open = Some((v["session_id"].as_str().unwrap().into(), fixture));
++                        pending_open = Some((v["session_id"].as_str().unwrap().into(), fixture, width, height));
+                     }
+                     Err(e) => info(format!("{engine}: {e}")),
+                 }
+@@ -432,11 +439,11 @@
+             last_state = state.to_owned();
+         }
+         if state != "switching" {
+-            if let Some((session, fixture)) = pending_open.take() {
++            if let Some((session, fixture, width, height)) = pending_open.take() {
+                 if status["session_id"] == session && state == "selected" {
+                     if let Err(e) = client.browser_lab(
+                         "browser_open_fixture",
+-                        json!({"session_id":session,"fixture_id":fixture,"width":640,"height":360}),
++                        json!({"session_id":session,"fixture_id":fixture,"width":width,"height":height}),
+                     ) {
+                         info(e)
+                     }
